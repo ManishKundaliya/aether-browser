@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+  <title>Aether</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="features.css">
+</head>
+<body>
+  <header>
+    <div id="tabbar">
+      <div id="tabs"></div>
+      <button id="new" title="New tab">+</button>
+    </div>
+    <nav>
+      <button id="back" title="Back">←</button>
+      <button id="forward" title="Forward">→</button>
+      <button id="reload" title="Reload">⟳</button>
+      <button id="home" title="Home">⌂</button>
+      <form id="form">
+        <input id="address" placeholder="Search or type a web address" spellcheck="false" autocomplete="off">
+        <button id="star" type="button" title="Bookmark this page">★</button>
+      </form>
+      <select id="engine" aria-label="Search engine">
+        <option value="duckduckgo">DuckDuckGo</option>
+        <option value="brave">Brave Search</option>
+        <option value="google">Google</option>
+      </select>
+    </nav>
+    <div id="bookmarks" hidden></div>
+    <div id="suggest" hidden></div>
+  </header>
+  <main id="error" hidden>
+    <h1>This page didn’t load</h1>
+    <p id="error-url"></p>
+    <p id="error-message"></p>
+    <button id="retry">Try again</button>
+  </main>
+  <footer id="downloads" hidden>
+    <div id="list"></div>
+    <button id="dismiss" title="Hide downloads">×</button>
+  </footer>
+  <script src="renderer.js"></script>
+</body>
+</html>

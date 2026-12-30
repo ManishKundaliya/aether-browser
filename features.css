@@ -1,0 +1,13 @@
+#form { position: relative; }
+#address { padding-right: 44px; }
+#star { position: absolute; right: 4px; top: 2px; color: var(--muted); }
+#star.on { color: var(--accent); }
+#engine { height: 32px; padding: 0 8px; border: 0; border-radius: 16px; background: var(--bg); color: var(--text); font: inherit; }
+
+#bookmarks { height: 32px; display: flex; gap: 4px; padding: 0 10px; overflow: hidden; background: var(--surface); }
+#bookmarks button { flex-shrink: 0; height: 26px; max-width: 180px; padding: 0 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+#suggest { background: var(--surface); }
+#suggest button { display: flex; align-items: center; gap: 12px; width: 100%; height: 32px; padding: 0 20px; border-radius: 0; text-align: left; white-space: nowrap; overflow: hidden; }
+#suggest button.selected { background: var(--hover); }
+#suggest small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }

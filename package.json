@@ -1,0 +1,14 @@
+{
+  "name": "aether",
+  "productName": "Aether",
+  "version": "1.0.0",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electronmon ."
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electronmon": "^2.0.4"
+  }
+}
