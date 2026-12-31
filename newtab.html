@@ -2,22 +2,125 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self' file:">
   <title>New tab</title>
-  <link rel="stylesheet" href="styles.css">
+  <style>
+    :root { --text: #e6e9f5; --muted: #8f97b0; --line: rgba(255,255,255,.09); --glass: rgba(255,255,255,.045); --accent: #818cf8; color-scheme: dark; }
+    * { box-sizing: border-box; margin: 0; }
+    html { background: #0b0e17; }
+    body {
+      min-height: 100vh; display: grid; place-items: center; padding: 32px 20px;
+      color: var(--text); font: 14px/1.4 Inter, "Segoe UI Variable", system-ui, sans-serif;
+      background: linear-gradient(170deg, #0b0e17, #111827); user-select: none; overflow-x: hidden;
+    }
+    body::before {
+      content: ""; position: fixed; inset: 0; pointer-events: none;
+      background:
+        radial-gradient(ellipse 46% 42% at 50% 44%, rgba(99,102,241,.22), transparent 70%),
+        radial-gradient(ellipse 30% 32% at 62% 54%, rgba(139,92,246,.13), transparent 70%);
+      animation: breathe 12s ease-in-out infinite alternate;
+    }
+    main { position: relative; width: min(600px, 100%); text-align: center; animation: arrive .5s ease-out; }
+
+    #time { font-size: 40px; font-weight: 200; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+    #details { min-height: 20px; color: var(--muted); }
+    h1 {
+      margin: 36px 0 24px; font-size: clamp(52px, 11vw, 76px); font-weight: 600; letter-spacing: -.035em; line-height: 1.15;
+      background: linear-gradient(180deg, #fff 30%, #a5b0e8);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+
+    form {
+      display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 20px;
+      background: var(--glass); border: 1px solid var(--line); border-radius: 18px;
+      backdrop-filter: blur(18px); box-shadow: 0 16px 40px rgba(0,0,0,.3);
+      transition: border-color .2s, box-shadow .2s, background .2s;
+    }
+    form:focus-within {
+      background: rgba(255,255,255,.065); border-color: var(--accent);
+      box-shadow: 0 0 0 4px rgba(129,140,248,.18), 0 0 36px rgba(99,102,241,.28);
+    }
+    form svg { flex-shrink: 0; width: 19px; height: 19px; color: var(--muted); transition: color .2s; }
+    form:focus-within svg { color: var(--accent); }
+    input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 15px; }
+    input::placeholder { color: var(--muted); }
+
+    nav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 28px; }
+    nav a {
+      display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 8px 14px;
+      color: var(--muted); text-decoration: none; background: var(--glass);
+      border: 1px solid var(--line); border-radius: 16px; backdrop-filter: blur(14px);
+      transition: transform .2s, color .2s, border-color .2s, box-shadow .2s, background .2s;
+    }
+    nav a:hover, nav a:focus-visible {
+      transform: translateY(-4px); color: var(--text); outline: 0;
+      background: rgba(129,140,248,.09); border-color: rgba(129,140,248,.55);
+      box-shadow: 0 12px 28px rgba(79,70,229,.25);
+    }
+    nav a:active { transform: translateY(-1px); }
+    nav svg { width: 26px; height: 26px; color: #b4bcfa; }
+
+    @keyframes breathe { from { opacity: .75; } to { opacity: 1; } }
+    @keyframes arrive { from { opacity: 0; transform: translateY(8px); } }
+    @media (max-width: 460px) { nav { grid-template-columns: repeat(2, 1fr); } }
+    @media (prefers-reduced-motion: reduce) { *, body::before { animation: none !important; transition: none !important; } }
+  </style>
 </head>
-<body class="newtab">
+<body>
   <main>
+    <p id="time"></p>
+    <p id="details"></p>
     <h1>Aether</h1>
-    <form action="newtab.html" method="get">
+
+    <form action="newtab.html" method="get" role="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/>
+      </svg>
       <input name="q" aria-label="Search" placeholder="Search or type a web address" autocomplete="off" spellcheck="false" autofocus required>
     </form>
-    <div class="tiles">
-      <a href="https://www.youtube.com"><b>Y</b>YouTube</a>
-      <a href="https://github.com"><b>G</b>GitHub</a>
-      <a href="https://www.reddit.com"><b>R</b>Reddit</a>
-      <a href="https://www.wikipedia.org"><b>W</b>Wikipedia</a>
-    </div>
+
+    <nav aria-label="Shortcuts">
+      <a href="https://www.youtube.com">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 10h16v9H4zM4 10l-1-4 15.5-3 1 4L4 10M8 5l3 3.500M13 4l3 3.500"/>
+        </svg>
+        YouTube
+      </a>
+      <a href="https://github.com">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/>
+        </svg>
+        GitHub
+      </a>
+      <a href="https://www.reddit.com">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 4h13v10H8l-5 4zM16 9h5v12l-4-3h-7v-4"/>
+        </svg>
+        Reddit
+      </a>
+      <a href="https://www.wikipedia.org">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 6C9 4 6 4 3 5v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1zM12 6v14"/>
+        </svg>
+        Wikipedia
+      </a>
+    </nav>
   </main>
+
+  <script>
+    function tick() {
+      const now = new Date();
+      const hour = now.getHours();
+      const greeting = hour >= 5 && hour < 12 ? 'Good morning'
+        : hour >= 12 && hour < 17 ? 'Good afternoon'
+        : 'Good evening';
+      const date = now.toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric' });
+      document.getElementById('time').textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      document.getElementById('details').textContent = greeting + '. ' + date;
+      setTimeout(tick, 1000 - now.getMilliseconds());
+    }
+    tick();
+  </script>
 </body>
 </html>

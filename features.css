@@ -1,3 +1,13 @@
+/* Integrated title bar: the env() values keep tabs clear of the window buttons */
+#tabbar {
+  -webkit-app-region: drag;
+  padding-left: calc(env(titlebar-area-x, 0px) + 8px);
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px);
+}
+#tabs { overflow: hidden; }
+.tab, #tabbar button { -webkit-app-region: no-drag; }
+#new { flex-shrink: 0; margin-right: 40px; } /* leaves room to drag the window */
+
 #form { position: relative; }
 #address { padding-right: 44px; }
 #star { position: absolute; right: 4px; top: 2px; color: var(--muted); }

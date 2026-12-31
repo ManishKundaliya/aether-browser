@@ -3,6 +3,10 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL, fileURLToPath } = require('url');
 
+const TABBAR = 40;    // matches #tabbar in styles.css
+const TOOLBAR = 52;   // matches nav in styles.css
+const BOOKMARKS = 32; // matches #bookmarks in features.css
+
 const NEWTAB_FILE = path.join(__dirname, 'newtab.html');
 const NEWTAB = fs.existsSync(NEWTAB_FILE) ? pathToFileURL(NEWTAB_FILE).href : 'about:blank';
 const ENGINES = {
@@ -52,7 +56,7 @@ function layout() {
   const tab = active();
   if (!win || !tab) return;
   const [width, height] = win.getContentSize();
-  const top = 92 + (bookmarks.length ? 32 : 0) + dropHeight;
+  const top = TABBAR + TOOLBAR + (bookmarks.length ? BOOKMARKS : 0) + dropHeight;
   const bottom = barOpen ? 52 : 0;
   tab.view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top - bottom) });
 }
@@ -104,7 +108,7 @@ function watchKeys(wc) {
 function createTab(url = NEWTAB) {
   if (!win) return;
   const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true } });
-  view.setBackgroundColor(url === NEWTAB ? '#1b1e26' : '#ffffff');
+  view.setBackgroundColor(url === NEWTAB ? '#0b0e17' : '#ffffff');
   const tab = { id: nextId++, view, error: null };
   const wc = view.webContents;
   tabs.push(tab);
@@ -115,7 +119,7 @@ function createTab(url = NEWTAB) {
   for (const name of ['did-start-loading', 'did-stop-loading']) wc.on(name, update);
   wc.on('page-title-updated', () => { record(wc); update(); });
   wc.on('did-navigate', () => {
-    view.setBackgroundColor(isNewTab(wc.getURL()) ? '#1b1e26' : '#ffffff');
+    view.setBackgroundColor(isNewTab(wc.getURL()) ? '#0b0e17' : '#ffffff');
     record(wc);
     update();
   });
@@ -204,9 +208,12 @@ function createWindow() {
   const saved = { width: 1200, height: 800, ...readJSON('window.json', {}) };
   win = new BrowserWindow({
     title: 'Aether', width: saved.width, height: saved.height, minWidth: 600, minHeight: 400,
-    backgroundColor: '#1b1e26', autoHideMenuBar: true,
+    backgroundColor: '#1b1e26',
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#1b1e26', symbolColor: '#e8eaf0', height: TABBAR },
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true }
   });
+  win.setMenuBarVisibility(false); // keyboard shortcuts keep working
   if (saved.maximized) win.maximize();
   const ui = win.webContents;
   watchKeys(ui);
