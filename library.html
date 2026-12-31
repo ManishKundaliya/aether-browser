@@ -8,12 +8,13 @@
     * { box-sizing: border-box; margin: 0; }
     [hidden] { display: none !important; }
     body { display: flex; min-height: 100vh; background: #0b0e17; color: #e6e9f5; font: 14px/1.4 system-ui, sans-serif; color-scheme: dark; }
-    aside { position: sticky; top: 0; height: 100vh; width: 210px; flex-shrink: 0; display: flex; flex-direction: column; gap: 4px; padding: 24px 12px; border-right: 1px solid #ffffff12; }
+    aside { position: sticky; top: 0; height: 100vh; width: 210px; flex-shrink: 0; display: flex; flex-direction: column; padding: 24px 12px; border-right: 1px solid #ffffff12; }
+    nav { display: grid; gap: 4px; }
     .brand { padding: 0 12px 20px; font-size: 20px; font-weight: 600; }
     .brand small, .muted, small, .hint { color: #8f97b0; font-size: 12px; font-weight: 400; }
-    aside a { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 99px; color: #8f97b0; text-decoration: none; transition: .2s; }
-    aside a:hover { color: #e6e9f5; }
-    aside a.on { background: #818cf82e; color: #e6e9f5; }
+    nav a { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 99px; color: #8f97b0; text-decoration: none; transition: .2s; }
+    nav a:hover { color: #e6e9f5; }
+    nav a.on { background: #818cf82e; color: #e6e9f5; }
     .hint { margin-top: auto; padding: 0 12px; line-height: 2; }
     svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
     main { flex: 1; min-width: 0; max-width: 760px; margin: 0 auto; padding: 36px 24px; }
@@ -67,9 +68,6 @@
     const page = () => (icons[location.hash.slice(1)] ? location.hash.slice(1) : 'history');
     const name = id => id[0].toUpperCase() + id.slice(1);
 
-    const style = document.createElement('style');
-    style.textContent = 'nav { display: grid; gap: 4px; }';
-    document.head.append(style);
     $('nav').innerHTML = Object.entries(icons).map(([id, d]) =>
       `<a href="#${id}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg>${name(id)}</a>`).join('');
 
@@ -94,7 +92,6 @@
       b.onclick = () => click(b);
       return b;
     }
-    // Buttons that delete things need a second click
     function danger(label, click) {
       return button(label, b => {
         if (b.dataset.armed) return click();
@@ -112,7 +109,7 @@
     function select(key, options) {
       const s = el('select');
       for (const [value, label] of options) s.add(new Option(label, value, false, data.settings[key] === value));
-      s.onchange = () => run('set', { key, value: s.value });
+      s.onchange = () => run('set', { key, value: typeof options[0][0] === 'number' ? Number(s.value) : s.value });
       return s;
     }
     function toggle(key, title, detail) {
@@ -153,16 +150,16 @@
 
       const groups = new Map();
       const add = (heading, node) => groups.set(heading, [...(groups.get(heading) || []), node]);
-      const actionsBar = [];
+      const top = [];
       const matches = item => [item.title, item.url, item.name, item.folder].join(' ').toLowerCase().includes(query);
 
       if (id === 'history') {
-        actionsBar.push(danger('Clear browsing history', () => run('clearHistory')));
+        top.push(danger('Clear browsing history', () => run('clearHistory')));
         for (const h of data.history.filter(matches).slice(0, 500)) {
           add(day(h.time), row(h.title || h.url, h.url, button('Open', () => run('open', h.url)), button('Delete', () => run('removeHistory', h.time))));
         }
       } else if (id === 'downloads') {
-        actionsBar.push(button('Clear list', () => run('clearDownloads')));
+        top.push(button('Clear list', () => run('clearDownloads')));
         for (const d of data.downloads.filter(matches)) {
           const status = `${d.state}, ${(d.received / 1048576).toFixed(1)} of ${(d.total / 1048576).toFixed(1)} MB`;
           const buttons = d.state === 'completed'
@@ -186,7 +183,16 @@
         add('Startup and tabs', row('On startup', 'What Aether shows when it opens',
           select('startup', [['newtab', 'Open New Tab page'], ['restore', 'Restore last session']])));
         add('Startup and tabs', toggle('backgroundTabs', 'Open links in the background', 'Stay on your current tab when a link opens a new one'));
-        add('Privacy and ad blocking', toggle('blockAds', 'Block common ads and trackers', 'A basic list that won’t catch everything'));
+        add('Memory and performance', toggle('hibernate', 'Hibernate inactive tabs', 'Frees memory, and pages reload when you return'));
+        add('Memory and performance', row('Hibernate after', 'Time since you last used the tab',
+          select('hibernateAfter', [[5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour']])));
+        add('Memory and performance', row('Tabs', `${data.memory.open} awake, ${data.memory.asleep} hibernated`,
+          button('Free memory', async () => {
+            const before = data.memory.asleep;
+            await run('freeMemory');
+            toast(`${data.memory.asleep - before} tabs hibernated`);
+          })));
+        add('Privacy and ad blocking', toggle('blockAds', 'Block ads and trackers', 'Includes YouTube, though some ads may get through'));
         add('Privacy and ad blocking', toggle('clearOnExit', 'Clear history on exit', 'Forget visited pages when you close Aether'));
         add('Privacy and ad blocking', toggle('doNotTrack', 'Send Do Not Track', 'A request that many websites ignore'));
         add('Privacy and ad blocking', row('Browsing data', 'Clearing it signs you out of websites',
@@ -200,7 +206,7 @@
         }
       }
 
-      const out = [...actionsBar];
+      const out = [...top];
       for (const [heading, rows] of groups) {
         const card = el('div', '', 'card');
         card.append(...rows);
@@ -218,7 +224,9 @@
     };
     $('#search').oninput = () => { editing = false; render(); };
     onhashchange = () => { editing = false; $('#search').value = ''; run('get'); };
-    setInterval(() => run('get'), 1500);
+    onfocus = document.onvisibilitychange = () => run('get');
+    // Only the downloads list needs live updates
+    setInterval(() => { if (page() === 'downloads' && !document.hidden) run('get'); }, 2000);
     run('get');
   </script>
 </body>

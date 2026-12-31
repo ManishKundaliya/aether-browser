@@ -14,29 +14,49 @@ const ENGINES = {
   brave: 'https://search.brave.com/search?q=',
   google: 'https://www.google.com/search?q='
 };
-const DEFAULTS = { engine: 'duckduckgo', startup: 'newtab', backgroundTabs: false, clearOnExit: false, doNotTrack: false, blockAds: false };
+const DEFAULTS = {
+  engine: 'duckduckgo', startup: 'newtab', backgroundTabs: false, clearOnExit: false,
+  doNotTrack: false, blockAds: false, hibernate: true, hibernateAfter: 5
+};
+const CHOICES = { startup: ['newtab', 'restore'], hibernateAfter: [5, 15, 30, 60] };
 
 let win = null, tabs = [], activeId = null, nextId = 1, lastSnapshot = '', adBlocker = null;
 let barOpen = false, dropHeight = 0;
 let bookmarks = [], history = [], records = [], sessions = [], settings = { ...DEFAULTS };
 const downloads = new Map();
+const downloading = new Set();
+const pending = new Map();
 
 const dataFile = name => path.join(app.getPath('userData'), name);
 function readJSON(name, fallback) {
   try { return JSON.parse(fs.readFileSync(dataFile(name), 'utf8')); } catch { return fallback; }
 }
-function writeJSON(name, data) {
-  try { fs.writeFileSync(dataFile(name), JSON.stringify(data, null, 2)); }
+function flush(name) {
+  const entry = pending.get(name);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  pending.delete(name);
+  try { fs.writeFileSync(dataFile(name), JSON.stringify(entry.data)); }
   catch (err) { console.error('Could not save ' + name, err); }
+}
+const flushAll = () => [...pending.keys()].forEach(flush);
+function writeJSON(name, data) {
+  clearTimeout(pending.get(name)?.timer);
+  pending.set(name, { data, timer: setTimeout(() => flush(name), 500) });
 }
 
 const active = () => tabs.find(t => t.id === activeId);
+const activeContents = () => active()?.view?.webContents;
 const send = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data); };
 const isWeb = url => /^https?:\/\//i.test(url);
-const isFile = (url, file) => { try { return fileURLToPath(url) === file; } catch { return false; } };
+const isFile = (url, file) => {
+  if (!url?.startsWith('file:')) return false;
+  try { return fileURLToPath(url) === file; } catch { return false; }
+};
 const isNewTab = url => url === 'about:blank' || isFile(url, NEWTAB_FILE);
 const isLibrary = url => isFile(url, LIBRARY_FILE);
 const background = url => (isNewTab(url) || isLibrary(url) ? '#0b0e17' : '#ffffff');
+const preconnect = url => { if (isWeb(url)) session.defaultSession.preconnect({ url: new URL(url).origin, numSockets: 1 }); };
 
 function toURL(input) {
   const text = input.trim();
@@ -56,18 +76,16 @@ function load(tab, url) {
 }
 
 function layout() {
-  const tab = active();
-  if (!win || !tab) return;
+  const view = active()?.view;
+  if (!win || !view) return;
   const [width, height] = win.getContentSize();
   const top = TABBAR + TOOLBAR + (bookmarks.length ? BOOKMARKS : 0) + dropHeight;
-  const bottom = barOpen ? 52 : 0;
-  tab.view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top - bottom) });
+  view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top - (barOpen ? 52 : 0)) });
 }
 
-// The open tabs, without library pages. New tab pages are stored as ''
 function snapshot() {
   const list = tabs
-    .map(t => ({ id: t.id, url: t.error?.url || t.view.webContents.getURL() || t.url }))
+    .map(t => ({ id: t.id, url: t.error?.url || t.view?.webContents.getURL() || t.url }))
     .filter(t => !isLibrary(t.url));
   return {
     urls: list.map(t => (isNewTab(t.url) ? '' : t.url)),
@@ -75,14 +93,9 @@ function snapshot() {
   };
 }
 
-function restore({ urls, active: index }) {
-  const ids = urls.map(url => createTab(url || NEWTAB, true));
-  if (ids.length) actions.switch(ids[index] ?? ids[0]);
-}
-
 function update() {
   if (!win) return;
-  for (const t of tabs) t.view.setVisible(t.id === activeId && !t.error);
+  for (const t of tabs) t.view?.setVisible(t.id === activeId && !t.error);
   layout();
   const current = snapshot();
   const text = JSON.stringify(current);
@@ -93,17 +106,18 @@ function update() {
   send('state', {
     activeId, bookmarks, engine: settings.engine,
     tabs: tabs.map(t => {
-      const wc = t.view.webContents;
-      const url = t.error ? t.error.url : wc.getURL();
+      const wc = t.view?.webContents;
+      const url = t.error?.url || wc?.getURL() || t.url;
       return {
         id: t.id,
-        title: t.error ? 'Page not loaded' : wc.getTitle() || 'New tab',
+        title: t.error ? 'Page not loaded' : wc?.getTitle() || t.title,
         url: isNewTab(url) ? '' : isLibrary(url) ? 'aether://' + new URL(url).hash.slice(1) : url,
         starred: bookmarks.some(b => b.url === url),
         error: t.error,
-        loading: wc.isLoading(),
-        back: wc.navigationHistory.canGoBack(),
-        forward: wc.navigationHistory.canGoForward()
+        asleep: !wc,
+        loading: Boolean(wc?.isLoading()),
+        back: Boolean(wc?.navigationHistory.canGoBack()),
+        forward: Boolean(wc?.navigationHistory.canGoForward())
       };
     })
   });
@@ -129,27 +143,23 @@ function watchKeys(wc) {
   });
 }
 
-function createTab(url = NEWTAB, inBackground = false) {
-  if (!win) return;
+// Gives a tab a live view: used for new tabs and for waking hibernated ones
+function attach(tab) {
   const view = new WebContentsView({
     webPreferences: { sandbox: true, contextIsolation: true, preload: path.join(__dirname, 'library-preload.js') }
   });
-  view.setBackgroundColor(background(url));
-  const tab = { id: nextId++, view, url, error: null };
   const wc = view.webContents;
-  tabs.push(tab);
-  if (!inBackground || !active()) activeId = tab.id;
+  tab.view = view;
+  view.setBackgroundColor(background(tab.url));
   win.contentView.addChildView(view);
   watchKeys(wc);
 
+  const navigated = () => { tab.url = wc.getURL(); record(wc); update(); };
   for (const name of ['did-start-loading', 'did-stop-loading']) wc.on(name, update);
-  wc.on('page-title-updated', () => { record(wc); update(); });
-  wc.on('did-navigate', () => {
-    view.setBackgroundColor(background(wc.getURL()));
-    record(wc);
-    update();
-  });
-  wc.on('did-navigate-in-page', (e, target, isMainFrame) => { if (isMainFrame) { record(wc); update(); } });
+  wc.on('page-title-updated', (e, title) => { tab.title = title; record(wc); update(); });
+  wc.on('page-favicon-updated', (e, icons) => { tab.favicon = icons[0]; });
+  wc.on('did-navigate', () => { view.setBackgroundColor(background(wc.getURL())); navigated(); });
+  wc.on('did-navigate-in-page', (e, target, isMainFrame) => { if (isMainFrame) navigated(); });
   wc.on('did-start-navigation', d => {
     if (d.isMainFrame && !d.isSameDocument && !d.url.startsWith('chrome-error:')) { tab.error = null; update(); }
   });
@@ -158,40 +168,120 @@ function createTab(url = NEWTAB, inBackground = false) {
     tab.error = { url: failedUrl, message };
     update();
   });
-  wc.on('render-process-gone', () => { tab.error = { url: wc.getURL(), message: 'The page crashed' }; update(); });
-  wc.on('destroyed', () => closeTab(tab.id));
+  wc.on('render-process-gone', () => { tab.error = { url: tab.url, message: 'The page crashed' }; update(); });
+  wc.on('destroyed', () => { if (tab.view === view) closeTab(tab.id); });
   wc.on('will-navigate', details => {
     if (!isNewTab(wc.getURL()) || !isNewTab(details.url)) return;
     details.preventDefault();
     const query = new URL(details.url).searchParams.get('q');
     if (query?.trim()) load(tab, toURL(query));
   });
-  wc.setWindowOpenHandler(({ url: target }) => {
-    if (isWeb(target)) createTab(target, settings.backgroundTabs);
+  wc.setWindowOpenHandler(({ url }) => {
+    if (isWeb(url)) createTab(url, settings.backgroundTabs);
     return { action: 'deny' };
   });
-  load(tab, url);
-  return tab.id;
+
+  const saved = tab.saved;
+  tab.saved = null;
+  if (!saved) return load(tab, tab.url);
+  wc.navigationHistory.restore({ entries: saved.entries, index: saved.index })
+    .then(() => wc.executeJavaScript(`scrollTo(${Number(saved.x)}, ${Number(saved.y)})`))
+    .catch(() => {});
+}
+
+function addTab(url) {
+  let title = 'New tab';
+  if (isWeb(url)) { try { title = new URL(url).hostname; } catch { title = url; } }
+  const tab = { id: nextId++, url, title, view: null, saved: null, error: null, keep: false, lastActiveAt: Date.now() };
+  tabs.push(tab);
+  return tab;
+}
+
+function select(id) {
+  const tab = tabs.find(t => t.id === id);
+  if (!tab || !win) return;
+  if (active()) active().lastActiveAt = Date.now();
+  activeId = id;
+  tab.lastActiveAt = Date.now();
+  if (!tab.view) attach(tab);
+  update();
+}
+
+function createTab(url = NEWTAB, inBackground = false) {
+  if (!win) return;
+  const tab = addTab(url);
+  if (!inBackground || !active()) select(tab.id);
+  else { attach(tab); update(); }
+}
+
+function release(tab) {
+  const view = tab.view;
+  if (!view) return;
+  tab.view = null;
+  win.contentView.removeChildView(view);
+  if (view.webContents && !view.webContents.isDestroyed()) view.webContents.close();
+}
+
+function canSleep(tab) {
+  const wc = tab.view?.webContents;
+  return Boolean(wc) && tabs.includes(tab) && tab.id !== activeId && !tab.keep && !tab.error && !isLibrary(tab.url)
+    && !wc.isLoading() && !wc.isCurrentlyAudible() && !wc.isDevToolsOpened() && !downloading.has(wc);
+}
+
+async function hibernate(tab) {
+  if (!canSleep(tab)) return false;
+  const wc = tab.view.webContents;
+  let page;
+  try {
+    // Skip pages that are playing media or hold unsent typing
+    page = await wc.executeJavaScript(`({ x: scrollX, y: scrollY, busy:
+      [...document.querySelectorAll('video, audio')].some(m => !m.paused) ||
+      [...document.querySelectorAll('input:not([type=hidden]), textarea')].some(f => f.value !== f.defaultValue) })`);
+  } catch { return false; }
+  if (page.busy || tab.view?.webContents !== wc || !canSleep(tab)) return false;
+  const nav = wc.navigationHistory;
+  tab.saved = { entries: nav.getAllEntries(), index: nav.getActiveIndex(), x: page.x, y: page.y };
+  tab.title = wc.getTitle() || tab.title;
+  release(tab);
+  update();
+  return true;
 }
 
 function closeTab(id) {
   const index = tabs.findIndex(t => t.id === id);
   if (index === -1 || !win) return;
   const [tab] = tabs.splice(index, 1);
-  win.contentView.removeChildView(tab.view);
-  if (tab.view.webContents && !tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+  release(tab);
   if (!tabs.length) return win.close();
-  if (activeId === id) activeId = tabs[Math.min(index, tabs.length - 1)].id;
-  update();
+  if (activeId === id) select(tabs[Math.min(index, tabs.length - 1)].id);
+  else update();
+}
+
+// Restored tabs stay asleep until clicked
+function restore({ urls, active: index }) {
+  const added = urls.map(url => addTab(url || NEWTAB));
+  if (added.length) select((added[index] || added[0]).id);
 }
 
 function openLibrary(section) {
   const url = LIBRARY + '#' + section;
-  const tab = tabs.find(t => isLibrary(t.view.webContents.getURL()));
+  const tab = tabs.find(t => isLibrary(t.url));
   if (!tab) return createTab(url);
-  activeId = tab.id;
+  select(tab.id);
   load(tab, url);
   tab.view.webContents.focus();
+}
+
+function tabMenu(id) {
+  const tab = tabs.find(t => t.id === id);
+  if (!tab) return;
+  Menu.buildFromTemplate([
+    { label: 'Keep this tab awake', type: 'checkbox', checked: tab.keep, click: () => { tab.keep = !tab.keep; } },
+    { label: 'Hibernate this tab', enabled: canSleep(tab), click: () => hibernate(tab) },
+    { label: 'Hibernate inactive tabs now', click: () => libraryActions.freeMemory() },
+    { type: 'separator' },
+    { label: 'Close tab', click: () => closeTab(id) }
+  ]).popup({ window: win });
 }
 
 const actions = {
@@ -203,19 +293,20 @@ const actions = {
   },
   new: () => createTab(),
   close: id => closeTab(id ?? activeId),
-  switch: id => { activeId = id; update(); },
-  go: text => { if (active() && text?.trim()) { load(active(), toURL(text)); active().view.webContents.focus(); } },
-  home: () => active() && load(active(), NEWTAB),
-  back: () => active()?.view.webContents.navigationHistory.goBack(),
-  forward: () => active()?.view.webContents.navigationHistory.goForward(),
+  switch: id => select(id),
+  tabMenu,
+  go: text => { if (activeContents() && text?.trim()) { load(active(), toURL(text)); activeContents().focus(); } },
+  home: () => activeContents() && load(active(), NEWTAB),
+  back: () => activeContents()?.navigationHistory.goBack(),
+  forward: () => activeContents()?.navigationHistory.goForward(),
   reload: () => {
     const tab = active();
-    if (!tab) return;
+    if (!tab?.view) return;
     if (tab.error) load(tab, tab.error.url);
     else tab.view.webContents.reload();
   },
   star: () => {
-    const wc = active()?.view.webContents;
+    const wc = activeContents();
     if (!wc || !isWeb(wc.getURL())) return;
     const url = wc.getURL();
     const without = bookmarks.filter(b => b.url !== url);
@@ -227,6 +318,7 @@ const actions = {
     if (!Object.hasOwn(ENGINES, name)) return;
     settings.engine = name;
     writeJSON('settings.json', settings);
+    preconnect(ENGINES[name]);
     update();
   },
   suggest: text => {
@@ -237,9 +329,10 @@ const actions = {
       seen.add(h.url);
       return true;
     }).slice(0, 5);
+    if (items[0] && query.length > 2) preconnect(items[0].url);
     send('suggestions', { text, items });
   },
-  library: section => openLibrary(section),
+  library: openLibrary,
   drop: height => { dropHeight = height; layout(); },
   bar: open => { barOpen = open; layout(); },
   cancel: id => downloads.get(id)?.cancel(),
@@ -251,13 +344,14 @@ const libraryActions = {
   open: url => { if (isWeb(url)) createTab(url, settings.backgroundTabs); },
   set: ({ key, value }) => {
     if (key === 'engine') return actions.engine(value);
-    const valid = key === 'startup' ? ['newtab', 'restore'].includes(value)
+    const valid = CHOICES[key] ? CHOICES[key].includes(value)
       : Object.hasOwn(DEFAULTS, key) && typeof value === 'boolean';
     if (!valid) return;
     settings[key] = value;
     writeJSON('settings.json', settings);
     if (key === 'blockAds') adBlocker.refresh();
   },
+  freeMemory: async () => { await Promise.all(tabs.map(hibernate)); },
   saveSession: name => {
     const { urls, active: index } = snapshot();
     if (!urls.length) return;
@@ -286,7 +380,7 @@ const libraryActions = {
 
 function setupPrivacy() {
   adBlocker = setupAdBlocker(() => settings.blockAds);
-  session.defaultSession.webRequest.onBeforeSendHeaders((details, done) => {
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, done) => {
     if (settings.doNotTrack) details.requestHeaders.DNT = '1';
     done({ requestHeaders: details.requestHeaders });
   });
@@ -312,22 +406,24 @@ function createWindow() {
     const { width, height } = win.getNormalBounds();
     writeJSON('window.json', { width, height, maximized: win.isMaximized() });
     if (settings.clearOnExit) libraryActions.clearHistory();
+    flushAll();
   });
   win.on('closed', () => {
     win = null;
     const old = tabs;
     tabs = [];
     barOpen = false;
-    old.forEach(t => t.view.webContents?.close());
+    old.forEach(t => t.view?.webContents?.close());
   });
 }
 
 function setupDownloads() {
-  session.defaultSession.on('will-download', (event, item) => {
+  session.defaultSession.on('will-download', (event, item, contents) => {
     const id = Date.now() + Math.random();
     const entry = { id, time: Date.now() };
     records.unshift(entry);
     downloads.set(id, item);
+    downloading.add(contents);
     item.setSaveDialogOptions({ defaultPath: path.join(app.getPath('downloads'), item.getFilename()) });
     const report = state => {
       Object.assign(entry, {
@@ -339,7 +435,7 @@ function setupDownloads() {
     };
     report('progressing');
     item.on('updated', (e, state) => report(state));
-    item.once('done', (e, state) => report(state));
+    item.once('done', (e, state) => { downloading.delete(contents); downloads.delete(id); report(state); });
   });
 }
 
@@ -380,13 +476,24 @@ app.whenReady().then(() => {
     if (!isLibrary(e.senderFrame?.url) || !Object.hasOwn(libraryActions, name)) return null;
     await libraryActions[name](arg);
     const { electron, chrome, node } = process.versions;
-    return { history, bookmarks, sessions, settings, downloads: records, versions: { electron, chrome, node } };
+    const asleep = tabs.filter(t => !t.view).length;
+    return {
+      history, bookmarks, sessions, settings, downloads: records,
+      memory: { open: tabs.length - asleep, asleep }, versions: { electron, chrome, node }
+    };
   });
   setupPrivacy();
   setupDownloads();
   setupMenu();
   createWindow();
+  preconnect(ENGINES[settings.engine]);
+  setInterval(() => {
+    if (!settings.hibernate) return;
+    const cutoff = Date.now() - settings.hibernateAfter * 60000;
+    tabs.filter(t => t.lastActiveAt < cutoff).forEach(hibernate);
+  }, 30000);
   app.on('activate', () => { if (!win) createWindow(); });
 });
 
+app.on('before-quit', flushAll);
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
