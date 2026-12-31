@@ -1,0 +1,1 @@
+document.getElementById('menu').onclick = () => window.browser.send('library', 'settings');

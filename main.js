@@ -2,25 +2,25 @@ const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, nati
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL, fileURLToPath } = require('url');
+const setupAdBlocker = require('./adblock');
 
-const TABBAR = 40;    // matches #tabbar in styles.css
-const TOOLBAR = 52;   // matches nav in styles.css
-const BOOKMARKS = 32; // matches #bookmarks in features.css
-
+const TABBAR = 40, TOOLBAR = 52, BOOKMARKS = 32;
 const NEWTAB_FILE = path.join(__dirname, 'newtab.html');
 const NEWTAB = fs.existsSync(NEWTAB_FILE) ? pathToFileURL(NEWTAB_FILE).href : 'about:blank';
+const LIBRARY_FILE = path.join(__dirname, 'library.html');
+const LIBRARY = pathToFileURL(LIBRARY_FILE).href;
 const ENGINES = {
   duckduckgo: 'https://duckduckgo.com/?q=',
   brave: 'https://search.brave.com/search?q=',
   google: 'https://www.google.com/search?q='
 };
+const DEFAULTS = { engine: 'duckduckgo', startup: 'newtab', backgroundTabs: false, clearOnExit: false, doNotTrack: false, blockAds: false };
 
-let win = null, tabs = [], activeId = null, nextId = 1, nextDownload = 1;
+let win = null, tabs = [], activeId = null, nextId = 1, lastSnapshot = '', adBlocker = null;
 let barOpen = false, dropHeight = 0;
-let bookmarks = [], history = [], settings = { engine: 'duckduckgo' };
+let bookmarks = [], history = [], records = [], sessions = [], settings = { ...DEFAULTS };
 const downloads = new Map();
 
-// Data lives in userData, so saving it doesn't make electronmon restart the app
 const dataFile = name => path.join(app.getPath('userData'), name);
 function readJSON(name, fallback) {
   try { return JSON.parse(fs.readFileSync(dataFile(name), 'utf8')); } catch { return fallback; }
@@ -33,13 +33,15 @@ function writeJSON(name, data) {
 const active = () => tabs.find(t => t.id === activeId);
 const send = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data); };
 const isWeb = url => /^https?:\/\//i.test(url);
-function isNewTab(url) {
-  if (url === 'about:blank') return true;
-  try { return fileURLToPath(url) === NEWTAB_FILE; } catch { return false; }
-}
+const isFile = (url, file) => { try { return fileURLToPath(url) === file; } catch { return false; } };
+const isNewTab = url => url === 'about:blank' || isFile(url, NEWTAB_FILE);
+const isLibrary = url => isFile(url, LIBRARY_FILE);
+const background = url => (isNewTab(url) || isLibrary(url) ? '#0b0e17' : '#ffffff');
 
 function toURL(input) {
   const text = input.trim();
+  const page = /^aether:\/\/(history|downloads|bookmarks|sessions|settings)$/i.exec(text);
+  if (page) return LIBRARY + '#' + page[1].toLowerCase();
   if (isWeb(text)) return text;
   if (/^(localhost|(\d{1,3}\.){3}\d{1,3})(:\d+)?([/?#]\S*)?$/i.test(text)) return 'http://' + text;
   if (/^[^\s/?#@]+\.[a-z]{2,}(:\d+)?([/?#]\S*)?$/i.test(text)) return 'https://' + text;
@@ -48,6 +50,7 @@ function toURL(input) {
 
 function load(tab, url) {
   tab.error = null;
+  tab.url = url;
   tab.view.webContents.loadURL(url).catch(() => {});
   update();
 }
@@ -61,10 +64,32 @@ function layout() {
   tab.view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top - bottom) });
 }
 
+// The open tabs, without library pages. New tab pages are stored as ''
+function snapshot() {
+  const list = tabs
+    .map(t => ({ id: t.id, url: t.error?.url || t.view.webContents.getURL() || t.url }))
+    .filter(t => !isLibrary(t.url));
+  return {
+    urls: list.map(t => (isNewTab(t.url) ? '' : t.url)),
+    active: Math.max(0, list.findIndex(t => t.id === activeId))
+  };
+}
+
+function restore({ urls, active: index }) {
+  const ids = urls.map(url => createTab(url || NEWTAB, true));
+  if (ids.length) actions.switch(ids[index] ?? ids[0]);
+}
+
 function update() {
   if (!win) return;
   for (const t of tabs) t.view.setVisible(t.id === activeId && !t.error);
   layout();
+  const current = snapshot();
+  const text = JSON.stringify(current);
+  if (current.urls.length && text !== lastSnapshot) {
+    lastSnapshot = text;
+    writeJSON('last-session.json', current);
+  }
   send('state', {
     activeId, bookmarks, engine: settings.engine,
     tabs: tabs.map(t => {
@@ -73,7 +98,7 @@ function update() {
       return {
         id: t.id,
         title: t.error ? 'Page not loaded' : wc.getTitle() || 'New tab',
-        url: isNewTab(url) ? '' : url,
+        url: isNewTab(url) ? '' : isLibrary(url) ? 'aether://' + new URL(url).hash.slice(1) : url,
         starred: bookmarks.some(b => b.url === url),
         error: t.error,
         loading: wc.isLoading(),
@@ -93,7 +118,6 @@ function record(wc) {
   writeJSON('history.json', history);
 }
 
-// Ctrl+Shift+I (Cmd+Shift+I on Mac) toggles DevTools for the toolbar
 function watchKeys(wc) {
   wc.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || !(input.control || input.meta) || !input.shift || input.code !== 'KeyI') return;
@@ -105,21 +129,23 @@ function watchKeys(wc) {
   });
 }
 
-function createTab(url = NEWTAB) {
+function createTab(url = NEWTAB, inBackground = false) {
   if (!win) return;
-  const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true } });
-  view.setBackgroundColor(url === NEWTAB ? '#0b0e17' : '#ffffff');
-  const tab = { id: nextId++, view, error: null };
+  const view = new WebContentsView({
+    webPreferences: { sandbox: true, contextIsolation: true, preload: path.join(__dirname, 'library-preload.js') }
+  });
+  view.setBackgroundColor(background(url));
+  const tab = { id: nextId++, view, url, error: null };
   const wc = view.webContents;
   tabs.push(tab);
-  activeId = tab.id;
+  if (!inBackground || !active()) activeId = tab.id;
   win.contentView.addChildView(view);
   watchKeys(wc);
 
   for (const name of ['did-start-loading', 'did-stop-loading']) wc.on(name, update);
   wc.on('page-title-updated', () => { record(wc); update(); });
   wc.on('did-navigate', () => {
-    view.setBackgroundColor(isNewTab(wc.getURL()) ? '#0b0e17' : '#ffffff');
+    view.setBackgroundColor(background(wc.getURL()));
     record(wc);
     update();
   });
@@ -141,10 +167,11 @@ function createTab(url = NEWTAB) {
     if (query?.trim()) load(tab, toURL(query));
   });
   wc.setWindowOpenHandler(({ url: target }) => {
-    if (isWeb(target)) createTab(target);
+    if (isWeb(target)) createTab(target, settings.backgroundTabs);
     return { action: 'deny' };
   });
   load(tab, url);
+  return tab.id;
 }
 
 function closeTab(id) {
@@ -158,8 +185,22 @@ function closeTab(id) {
   update();
 }
 
+function openLibrary(section) {
+  const url = LIBRARY + '#' + section;
+  const tab = tabs.find(t => isLibrary(t.view.webContents.getURL()));
+  if (!tab) return createTab(url);
+  activeId = tab.id;
+  load(tab, url);
+  tab.view.webContents.focus();
+}
+
 const actions = {
-  ready: () => (tabs.length ? update() : createTab()),
+  ready: () => {
+    if (tabs.length) return update();
+    const previous = readJSON('last-session.json', null);
+    if (settings.startup === 'restore' && previous?.urls?.length) restore(previous);
+    else createTab();
+  },
   new: () => createTab(),
   close: id => closeTab(id ?? activeId),
   switch: id => { activeId = id; update(); },
@@ -198,33 +239,79 @@ const actions = {
     }).slice(0, 5);
     send('suggestions', { text, items });
   },
+  library: section => openLibrary(section),
   drop: height => { dropHeight = height; layout(); },
   bar: open => { barOpen = open; layout(); },
   cancel: id => downloads.get(id)?.cancel(),
-  show: id => { const file = downloads.get(id)?.getSavePath(); if (file) shell.showItemInFolder(file); }
+  show: id => { const r = records.find(d => d.id === id); if (r?.path) shell.showItemInFolder(r.path); }
 };
+
+const libraryActions = {
+  get: () => {},
+  open: url => { if (isWeb(url)) createTab(url, settings.backgroundTabs); },
+  set: ({ key, value }) => {
+    if (key === 'engine') return actions.engine(value);
+    const valid = key === 'startup' ? ['newtab', 'restore'].includes(value)
+      : Object.hasOwn(DEFAULTS, key) && typeof value === 'boolean';
+    if (!valid) return;
+    settings[key] = value;
+    writeJSON('settings.json', settings);
+    if (key === 'blockAds') adBlocker.refresh();
+  },
+  saveSession: name => {
+    const { urls, active: index } = snapshot();
+    if (!urls.length) return;
+    sessions.unshift({ id: Date.now(), name: name || 'Untitled session', urls, active: index });
+    writeJSON('sessions.json', sessions);
+  },
+  restoreSession: id => { const s = sessions.find(x => x.id === id); if (s) restore(s); },
+  removeSession: id => { sessions = sessions.filter(s => s.id !== id); writeJSON('sessions.json', sessions); },
+  show: id => actions.show(id),
+  openFile: id => { const r = records.find(d => d.id === id); if (r?.state === 'completed') shell.openPath(r.path); },
+  removeHistory: time => { history = history.filter(h => h.time !== time); writeJSON('history.json', history); },
+  clearHistory: () => { history = []; writeJSON('history.json', history); },
+  clearDownloads: () => { records = records.filter(r => r.state === 'progressing'); writeJSON('downloads.json', records); },
+  removeBookmark: url => { bookmarks = bookmarks.filter(b => b.url !== url); writeJSON('bookmarks.json', bookmarks); update(); },
+  editBookmark: ({ url, title, folder }) => {
+    bookmarks = bookmarks.map(b => (b.url === url ? { url, title, folder } : b));
+    writeJSON('bookmarks.json', bookmarks);
+    update();
+  },
+  clearData: async () => {
+    libraryActions.clearHistory();
+    await session.defaultSession.clearCache();
+    await session.defaultSession.clearStorageData();
+  }
+};
+
+function setupPrivacy() {
+  adBlocker = setupAdBlocker(() => settings.blockAds);
+  session.defaultSession.webRequest.onBeforeSendHeaders((details, done) => {
+    if (settings.doNotTrack) details.requestHeaders.DNT = '1';
+    done({ requestHeaders: details.requestHeaders });
+  });
+}
 
 function createWindow() {
   const saved = { width: 1200, height: 800, ...readJSON('window.json', {}) };
   win = new BrowserWindow({
     title: 'Aether', width: saved.width, height: saved.height, minWidth: 600, minHeight: 400,
-    backgroundColor: '#1b1e26',
-    titleBarStyle: 'hidden',
+    backgroundColor: '#1b1e26', titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#1b1e26', symbolColor: '#e8eaf0', height: TABBAR },
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true }
   });
-  win.setMenuBarVisibility(false); // keyboard shortcuts keep working
+  win.setMenuBarVisibility(false);
   if (saved.maximized) win.maximize();
   const ui = win.webContents;
   watchKeys(ui);
   ui.on('preload-error', (e, file, err) => console.error('Preload failed:', file, err));
-  ui.on('console-message', details => { if (details.level === 'error') console.error('Toolbar:', details.message); });
   ui.on('did-finish-load', () => { dropHeight = 0; actions.ready(); });
   win.loadFile(path.join(__dirname, 'index.html'));
   win.on('resize', layout);
   win.on('close', () => {
     const { width, height } = win.getNormalBounds();
     writeJSON('window.json', { width, height, maximized: win.isMaximized() });
+    if (settings.clearOnExit) libraryActions.clearHistory();
   });
   win.on('closed', () => {
     win = null;
@@ -237,13 +324,19 @@ function createWindow() {
 
 function setupDownloads() {
   session.defaultSession.on('will-download', (event, item) => {
-    const id = nextDownload++;
+    const id = Date.now() + Math.random();
+    const entry = { id, time: Date.now() };
+    records.unshift(entry);
     downloads.set(id, item);
     item.setSaveDialogOptions({ defaultPath: path.join(app.getPath('downloads'), item.getFilename()) });
-    const report = state => send('download', {
-      id, state, name: path.basename(item.getSavePath() || item.getFilename()),
-      received: item.getReceivedBytes(), total: item.getTotalBytes()
-    });
+    const report = state => {
+      Object.assign(entry, {
+        state, path: item.getSavePath(), name: path.basename(item.getSavePath() || item.getFilename()),
+        received: item.getReceivedBytes(), total: item.getTotalBytes()
+      });
+      writeJSON('downloads.json', records);
+      send('download', entry);
+    };
     report('progressing');
     item.on('updated', (e, state) => report(state));
     item.once('done', (e, state) => report(state));
@@ -260,6 +353,10 @@ function setupMenu() {
       item('Close tab', 'CmdOrCtrl+W', () => actions.close()),
       item('Reload', 'CmdOrCtrl+R', () => actions.reload()),
       item('Bookmark page', 'CmdOrCtrl+D', () => actions.star()),
+      item('History', 'CmdOrCtrl+H', () => openLibrary('history')),
+      item('Downloads', 'CmdOrCtrl+J', () => openLibrary('downloads')),
+      item('Bookmarks', 'CmdOrCtrl+Shift+O', () => openLibrary('bookmarks')),
+      item('Settings', 'CmdOrCtrl+,', () => openLibrary('settings')),
       item('Back', 'Alt+Left', () => actions.back()),
       item('Forward', 'Alt+Right', () => actions.forward()),
       item('Address bar', 'CmdOrCtrl+L', () => { win?.webContents.focus(); send('focus-address'); })
@@ -271,11 +368,21 @@ app.whenReady().then(() => {
   nativeTheme.themeSource = 'dark';
   bookmarks = readJSON('bookmarks.json', []);
   history = readJSON('history.json', []);
-  settings = readJSON('settings.json', settings);
+  sessions = readJSON('sessions.json', []);
+  settings = { ...DEFAULTS, ...readJSON('settings.json', {}) };
+  if (settings.clearOnExit) libraryActions.clearHistory();
+  records = readJSON('downloads.json', []).map(r => (r.state === 'progressing' ? { ...r, state: 'interrupted' } : r));
   session.defaultSession.setPermissionRequestHandler((wc, permission, done) => done(permission === 'fullscreen'));
   ipcMain.on('action', (e, name, arg) => {
     if (win && e.sender === win.webContents && Object.hasOwn(actions, name)) actions[name](arg);
   });
+  ipcMain.handle('library', async (e, name, arg) => {
+    if (!isLibrary(e.senderFrame?.url) || !Object.hasOwn(libraryActions, name)) return null;
+    await libraryActions[name](arg);
+    const { electron, chrome, node } = process.versions;
+    return { history, bookmarks, sessions, settings, downloads: records, versions: { electron, chrome, node } };
+  });
+  setupPrivacy();
   setupDownloads();
   setupMenu();
   createWindow();

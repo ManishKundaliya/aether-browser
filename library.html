@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+  <title>Library</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; }
+    [hidden] { display: none !important; }
+    body { display: flex; min-height: 100vh; background: #0b0e17; color: #e6e9f5; font: 14px/1.4 system-ui, sans-serif; color-scheme: dark; }
+    aside { position: sticky; top: 0; height: 100vh; width: 210px; flex-shrink: 0; display: flex; flex-direction: column; gap: 4px; padding: 24px 12px; border-right: 1px solid #ffffff12; }
+    .brand { padding: 0 12px 20px; font-size: 20px; font-weight: 600; }
+    .brand small, .muted, small, .hint { color: #8f97b0; font-size: 12px; font-weight: 400; }
+    aside a { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 99px; color: #8f97b0; text-decoration: none; transition: .2s; }
+    aside a:hover { color: #e6e9f5; }
+    aside a.on { background: #818cf82e; color: #e6e9f5; }
+    .hint { margin-top: auto; padding: 0 12px; line-height: 2; }
+    svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+    main { flex: 1; min-width: 0; max-width: 760px; margin: 0 auto; padding: 36px 24px; }
+    h1 { font-size: 24px; margin-bottom: 20px; }
+    h2 { font-size: 13px; color: #a5b0e8; margin: 24px 4px 8px; }
+    input, select, button { font: inherit; color: inherit; background: #171b29; border: 1px solid #ffffff17; border-radius: 10px; padding: 8px 12px; }
+    button { cursor: pointer; transition: .2s; }
+    button:hover, :focus-visible { border-color: #818cf8; }
+    #search, #save input { width: 100%; }
+    #save { display: flex; gap: 8px; margin-top: 8px; }
+    #save button { white-space: nowrap; }
+    .card { background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.07); border-radius: 16px; padding: 4px 20px; }
+    .row { display: flex; align-items: center; gap: 8px; padding: 14px 0; }
+    .row + .row { border-top: 1px solid #ffffff12; }
+    .row > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .row small { display: block; }
+    .row > input:not([type=checkbox]) { flex: 1; min-width: 0; }
+    input[type=checkbox] { appearance: none; position: relative; width: 40px; height: 22px; padding: 0; border-radius: 99px; cursor: pointer; }
+    input[type=checkbox]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #8f97b0; transition: .2s; }
+    input:checked { background: #6366f1; }
+    input[type=checkbox]:checked::after { left: 20px; background: #fff; }
+    #toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); padding: 10px 18px; border-radius: 99px; background: #4f46e5; }
+  </style>
+</head>
+<body>
+  <aside>
+    <div class="brand">Aether <small>v1.0</small></div>
+    <nav></nav>
+    <div class="hint">Ctrl+H History<br>Ctrl+J Downloads<br>Ctrl+, Settings</div>
+  </aside>
+  <main>
+    <h1></h1>
+    <input id="search" placeholder="Search" aria-label="Search">
+    <form id="save">
+      <input id="session-name" placeholder="Session name" aria-label="Session name">
+      <button>Save current tabs</button>
+    </form>
+    <section></section>
+  </main>
+  <div id="toast" role="status" hidden></div>
+  <script>
+    const icons = {
+      history: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
+      downloads: 'M12 4v11m-5-5 5 5 5-5M5 20h14',
+      bookmarks: 'M6 4h12v17l-6-4-6 4z',
+      sessions: 'M8 8h12v12H8zM4 16V4h12',
+      settings: 'M4 7h10m4 0h2M4 17h2m4 0h10M14 5v4M10 15v4'
+    };
+    const $ = s => document.querySelector(s);
+    let data, last = '', editing = false, timer;
+    const page = () => (icons[location.hash.slice(1)] ? location.hash.slice(1) : 'history');
+    const name = id => id[0].toUpperCase() + id.slice(1);
+
+    const style = document.createElement('style');
+    style.textContent = 'nav { display: grid; gap: 4px; }';
+    document.head.append(style);
+    $('nav').innerHTML = Object.entries(icons).map(([id, d]) =>
+      `<a href="#${id}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg>${name(id)}</a>`).join('');
+
+    async function run(action, arg) {
+      data = await window.library(action, arg);
+      render();
+    }
+    function toast(text) {
+      $('#toast').textContent = text;
+      $('#toast').hidden = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => { $('#toast').hidden = true; }, 2500);
+    }
+    function el(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+    function button(label, click) {
+      const b = el('button', label);
+      b.onclick = () => click(b);
+      return b;
+    }
+    // Buttons that delete things need a second click
+    function danger(label, click) {
+      return button(label, b => {
+        if (b.dataset.armed) return click();
+        b.dataset.armed = 'yes';
+        b.textContent = 'Click again to confirm';
+        setTimeout(() => { delete b.dataset.armed; b.textContent = label; }, 3000);
+      });
+    }
+    function row(title, detail, ...controls) {
+      const r = el('div', '', 'row'), info = el('div', title);
+      info.append(el('small', detail));
+      r.append(info, ...controls);
+      return r;
+    }
+    function select(key, options) {
+      const s = el('select');
+      for (const [value, label] of options) s.add(new Option(label, value, false, data.settings[key] === value));
+      s.onchange = () => run('set', { key, value: s.value });
+      return s;
+    }
+    function toggle(key, title, detail) {
+      const box = el('input');
+      box.type = 'checkbox';
+      box.checked = data.settings[key];
+      box.setAttribute('aria-label', title);
+      box.onchange = () => run('set', { key, value: box.checked });
+      return row(title, detail, box);
+    }
+    function edit(r, b) {
+      editing = true;
+      const title = el('input'), folder = el('input');
+      title.value = b.title;
+      folder.value = b.folder || '';
+      folder.placeholder = 'Folder';
+      r.replaceChildren(title, folder, button('Save', () => {
+        editing = false;
+        last = '';
+        run('editBookmark', { url: b.url, title: title.value || b.url, folder: folder.value.trim() });
+      }));
+    }
+    function day(time) {
+      const start = new Date().setHours(0, 0, 0, 0);
+      const yesterday = new Date(start).setDate(new Date(start).getDate() - 1);
+      return time >= start ? 'Today' : time >= yesterday ? 'Yesterday' : 'Earlier';
+    }
+
+    function render() {
+      const id = page(), query = $('#search').value.toLowerCase();
+      document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.hash === '#' + id));
+      const state = JSON.stringify([id, query, data]);
+      if (editing || !data || state === last) return;
+      last = state;
+      document.title = $('h1').textContent = name(id);
+      $('#search').hidden = id === 'settings' || id === 'sessions';
+      $('#save').hidden = id !== 'sessions';
+
+      const groups = new Map();
+      const add = (heading, node) => groups.set(heading, [...(groups.get(heading) || []), node]);
+      const actionsBar = [];
+      const matches = item => [item.title, item.url, item.name, item.folder].join(' ').toLowerCase().includes(query);
+
+      if (id === 'history') {
+        actionsBar.push(danger('Clear browsing history', () => run('clearHistory')));
+        for (const h of data.history.filter(matches).slice(0, 500)) {
+          add(day(h.time), row(h.title || h.url, h.url, button('Open', () => run('open', h.url)), button('Delete', () => run('removeHistory', h.time))));
+        }
+      } else if (id === 'downloads') {
+        actionsBar.push(button('Clear list', () => run('clearDownloads')));
+        for (const d of data.downloads.filter(matches)) {
+          const status = `${d.state}, ${(d.received / 1048576).toFixed(1)} of ${(d.total / 1048576).toFixed(1)} MB`;
+          const buttons = d.state === 'completed'
+            ? [button('Open', () => run('openFile', d.id)), button('Show in folder', () => run('show', d.id))] : [];
+          add('Files', row(d.name, status, ...buttons));
+        }
+      } else if (id === 'bookmarks') {
+        const sorted = data.bookmarks.filter(matches).sort((a, b) => (a.folder || '').localeCompare(b.folder || ''));
+        for (const b of sorted) {
+          const r = row(b.title, b.url, button('Open', () => run('open', b.url)), button('Edit', () => edit(r, b)), button('Delete', () => run('removeBookmark', b.url)));
+          add(b.folder || 'Unfiled', r);
+        }
+      } else if (id === 'sessions') {
+        for (const s of data.sessions) {
+          const detail = `${s.urls.length} ${s.urls.length === 1 ? 'tab' : 'tabs'}, ${new Date(s.id).toLocaleString()}`;
+          add('Saved sessions', row(s.name, detail, button('Restore', () => run('restoreSession', s.id)), danger('Delete', () => run('removeSession', s.id))));
+        }
+      } else {
+        add('Search', row('Search engine', 'Used by the address bar and new tab page',
+          select('engine', [['duckduckgo', 'DuckDuckGo'], ['brave', 'Brave Search'], ['google', 'Google']])));
+        add('Startup and tabs', row('On startup', 'What Aether shows when it opens',
+          select('startup', [['newtab', 'Open New Tab page'], ['restore', 'Restore last session']])));
+        add('Startup and tabs', toggle('backgroundTabs', 'Open links in the background', 'Stay on your current tab when a link opens a new one'));
+        add('Privacy and ad blocking', toggle('blockAds', 'Block common ads and trackers', 'A basic list that won’t catch everything'));
+        add('Privacy and ad blocking', toggle('clearOnExit', 'Clear history on exit', 'Forget visited pages when you close Aether'));
+        add('Privacy and ad blocking', toggle('doNotTrack', 'Send Do Not Track', 'A request that many websites ignore'));
+        add('Privacy and ad blocking', row('Browsing data', 'Clearing it signs you out of websites',
+          danger('Clear history, cache and cookies', async () => {
+            try { await run('clearData'); toast('Browsing data cleared'); }
+            catch { toast('Could not clear browsing data'); }
+          })));
+        const v = data.versions;
+        for (const [label, value] of [['Electron', v.electron], ['Chromium', v.chrome], ['Node.js', v.node]]) {
+          add('About Aether', row(label, '', el('span', value, 'muted')));
+        }
+      }
+
+      const out = [...actionsBar];
+      for (const [heading, rows] of groups) {
+        const card = el('div', '', 'card');
+        card.append(...rows);
+        out.push(el('h2', heading), card);
+      }
+      if (!groups.size) out.push(el('h2', query ? 'No matches' : 'Nothing here yet'));
+      $('section').replaceChildren(...out);
+    }
+
+    $('#save').onsubmit = async e => {
+      e.preventDefault();
+      await run('saveSession', $('#session-name').value.trim());
+      $('#session-name').value = '';
+      toast('Session saved');
+    };
+    $('#search').oninput = () => { editing = false; render(); };
+    onhashchange = () => { editing = false; $('#search').value = ''; run('get'); };
+    setInterval(() => run('get'), 1500);
+    run('get');
+  </script>
+</body>
+</html>
