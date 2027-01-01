@@ -116,6 +116,7 @@ function toggle(s) {
   } else {
     s.view = new WebContentsView({ webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true } });
     s.view.setBackgroundColor('#0b0e17');
+    s.view.fixed = true;
     s.win.contentView.addChildView(s.view);
     const wc = s.view.webContents;
     wc.on('will-navigate', e => e.preventDefault());

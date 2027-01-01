@@ -541,3 +541,12 @@ app.whenReady().then(() => {
 app.on('before-quit', flushAll);
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 require('./extras')({ windows, actions, createTab, closeTab, hibernate, canSleep, select, contents });
+require('./spaces')({ windows, actions, createTab, closeTab, hibernate, select });
+require('./vault')({ windows, actions, contents });
+require('./hud')({ windows, actions });
+require('./speed')();
+require('./palette')({ windows, actions, createTab, hibernate, select });
+require('./reader')({ windows, actions, contents, getSettings: () => settings, writeJSON });
+require('./focus')({ windows, actions, getSettings: () => settings, writeJSON });
+require('./vertical')({ windows, actions, getSettings: () => settings, writeJSON });
+require('./hints')({ windows });

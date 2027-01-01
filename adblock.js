@@ -80,7 +80,9 @@ module.exports = function setupAdBlocker(isEnabled) {
 
   return {
     attach: ses => ses.webRequest.onBeforeRequest((details, done) => {
-      done({ cancel: Boolean(isEnabled()) && shouldBlock(details) });
+      const cancel = Boolean(isEnabled()) && shouldBlock(details);
+      if (cancel) app.emit('aether-blocked', details.webContentsId);
+      done({ cancel });
     }),
     refresh: () => webContents.getAllWebContents().forEach(apply)
   };
