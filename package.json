@@ -2,13 +2,38 @@
   "name": "aether",
   "productName": "Aether",
   "version": "1.0.0",
-  "main": "main.js",
+  "description": "A minimalist Electron web browser",
+  "author": "Manish Kundaliya",
+  "main": "start.js",
   "scripts": {
     "start": "electron .",
-    "dev": "electronmon ."
+    "dev": "electronmon .",
+    "dist": "electron-builder --win"
   },
   "devDependencies": {
     "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
     "electronmon": "^2.0.4"
+  },
+  "build": {
+    "appId": "com.manishkundaliya.aether",
+    "productName": "Aether",
+    "asar": true,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "*.js",
+      "*.html",
+      "*.css",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
   }
 }

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+  <title>Aether AI</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; }
+    [hidden] { display: none !important; }
+    body { height: 100vh; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: #0b0e17; border-left: 1px solid #ffffff17; color: #e6e9f5; font: 13px/1.5 system-ui, sans-serif; color-scheme: dark; animation: in .2s ease-out; }
+    @keyframes in { from { opacity: 0; transform: translateX(12px); } }
+    header { display: flex; justify-content: space-between; align-items: center; font-size: 15px; }
+    button, input { font: inherit; color: inherit; background: #ffffff0a; border: 1px solid #ffffff17; border-radius: 10px; padding: 7px 10px; }
+    button { cursor: pointer; }
+    button:hover, input:focus { border-color: #818cf8; outline: 0; }
+    button:disabled { opacity: .4; cursor: default; }
+    #quick { display: flex; flex-wrap: wrap; gap: 6px; }
+    #chat { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+    #chat p { padding: 9px 12px; border-radius: 12px; background: #ffffff0a; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #chat p.user { align-self: flex-end; background: #4f46e544; }
+    #setup { padding: 14px; border: 1px solid #818cf866; border-radius: 12px; }
+    small { color: #8f97b0; }
+    form { display: flex; gap: 6px; }
+    input { flex: 1; min-width: 0; }
+  </style>
+</head>
+<body>
+  <header><strong>Aether AI</strong><button id="close" aria-label="Close sidebar">×</button></header>
+  <div id="quick">
+    <button data-type="summarize">Summarize this page</button>
+    <button data-type="takeaways">Key takeaways</button>
+    <button data-type="explain">Explain selected text</button>
+  </div>
+  <div id="setup" hidden>
+    <p id="setup-text"></p>
+    <button id="open-settings">Open aether://settings</button>
+  </div>
+  <div id="chat" aria-live="polite"></div>
+  <small id="notice"></small>
+  <form>
+    <input id="input" placeholder="Ask anything" aria-label="Message" autocomplete="off">
+    <button>Send</button>
+  </form>
+  <script>
+    const $ = id => document.getElementById(id);
+    const history = [];
+    let busy = false;
+
+    function bubble(text, role) {
+      const p = document.createElement('p');
+      p.textContent = text;
+      p.className = role;
+      $('chat').append(p);
+      p.scrollIntoView({ block: 'nearest' });
+      return p;
+    }
+
+    async function refresh() {
+      const s = await window.ai({ type: 'status' });
+      $('setup').hidden = s.ready;
+      $('setup-text').textContent = s.private
+        ? 'Set up the AI sidebar in the settings of a normal window first.'
+        : 'Choose a provider and model in Settings. Cloud providers also need an API key.';
+      $('open-settings').hidden = s.private;
+      $('notice').textContent = (s.private ? 'Incognito: this chat isn’t saved. ' : 'Chat is cleared when you close this. ')
+        + 'Page text you ask about is sent to your AI provider.';
+      document.querySelectorAll('#quick button, form button').forEach(b => { b.disabled = busy || !s.ready; });
+      return s.ready;
+    }
+
+    async function send(type, label) {
+      if (busy || !(await refresh())) return;
+      busy = true;
+      await refresh();
+      bubble(label, 'user');
+      const answer = bubble('Thinking…', 'assistant');
+      const result = await window.ai({ type, text: label, history });
+      if (result?.error) answer.textContent = result.error;
+      else if (result) {
+        answer.textContent = result.reply;
+        history.push({ role: 'user', content: result.prompt }, { role: 'assistant', content: result.reply });
+      }
+      busy = false;
+      refresh();
+    }
+
+    document.querySelectorAll('#quick button').forEach(b => { b.onclick = () => send(b.dataset.type, b.textContent); });
+    document.querySelector('form').onsubmit = e => {
+      e.preventDefault();
+      const text = $('input').value.trim();
+      if (!text || busy) return;
+      $('input').value = '';
+      send('chat', text);
+    };
+    $('close').onclick = () => window.ai({ type: 'close' });
+    $('open-settings').onclick = () => window.ai({ type: 'settings' });
+    onfocus = refresh;
+    refresh();
+  </script>
+</body>
+</html>
