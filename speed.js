@@ -16,7 +16,7 @@ function destination(text) {
   if (/^(localhost|(\d{1,3}\.){3}\d{1,3})(:\d+)?([/?#]\S*)?$/i.test(input)) return null;
   let engine;
   try { engine = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'settings.json'), 'utf8')).engine; } catch { /* default */ }
-  return ENGINES[engine] || ENGINES.duckduckgo;
+  return ENGINES[engine] || ENGINES.brave;
 }
 
 module.exports = () => {

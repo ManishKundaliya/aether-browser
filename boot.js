@@ -39,7 +39,7 @@ function read(name, fallback) {
     return cache.get(name).data;
   } catch { return fallback; }
 }
-const searchHome = () => ENGINES[read('settings.json', {}).engine] || ENGINES.duckduckgo;
+const searchHome = () => ENGINES[read('settings.json', {}).engine] || ENGINES.brave;
 
 // Each origin is warmed at most once every 30 seconds per session
 const warmed = new WeakMap();

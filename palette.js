@@ -132,6 +132,7 @@ module.exports = ({ windows, actions, createTab, hibernate, select }) => {
     add('Action', 'Toggle AI Sidebar', '', () => ui(ctx, 'ai'));
     add('Action', 'Toggle Metrics HUD', '', () => actions.hud(ctx));
     add('Action', 'Toggle Vertical Tabs', '', () => actions.verticalTabs(ctx));
+    for (const p of actions.proxyProfiles()) add('Action', 'Network: ' + p.name, p.mode, () => actions.setProxyProfile(p.id));
     if (!ctx.incognito) add('Action', 'Save Page Snapshot', '', () => actions.snapshot(ctx));
     add('Action', 'Hibernate Inactive Tabs', '', () => ctx.tabs.forEach(t => hibernate(ctx, t)));
     add('Action', 'Open Settings', 'aether://settings', () => actions.library(ctx, 'settings'));

@@ -7,7 +7,7 @@ if (location.protocol === 'file:' && location.pathname.endsWith('/library.html')
     const make = (tag, props) => Object.assign(document.createElement(tag), props);
     const card = make('form', {});
     card.style.cssText = 'display:grid;gap:10px;margin-top:24px;padding:18px 20px;border-radius:16px;border:1px solid #ffffff12;background:#ffffff08';
-    const sites = make('textarea', { rows: 4, value: config.sites.join('\n') });
+    const sites = make('textarea', { rows: 4, value: config.sites.join('\n'), placeholder: 'e.g., reddit.com, youtube.com' });
     sites.style.cssText = 'font:inherit;color:inherit;background:#171b29;border:1px solid #ffffff17;border-radius:10px;padding:10px';
     const minutes = make('input', { type: 'number', min: 1, max: 240, value: config.minutes });
     const button = make('button', { textContent: 'Save' });

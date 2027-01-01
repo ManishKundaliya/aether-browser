@@ -16,7 +16,7 @@ const ENGINES = {
   google: 'https://www.google.com/search?q='
 };
 const DEFAULTS = {
-  engine: 'duckduckgo', startup: 'newtab', backgroundTabs: false, clearOnExit: false,
+  engine: 'brave', startup: 'newtab', backgroundTabs: false, clearOnExit: false,
   doNotTrack: false, blockAds: false, hibernate: true, hibernateAfter: 5
 };
 const CHOICES = { startup: ['newtab', 'restore'], hibernateAfter: [5, 15, 30, 60] };
@@ -550,3 +550,5 @@ require('./reader')({ windows, actions, contents, getSettings: () => settings, w
 require('./focus')({ windows, actions, getSettings: () => settings, writeJSON });
 require('./vertical')({ windows, actions, getSettings: () => settings, writeJSON });
 require('./hints')({ windows });
+require('./proxy')({ windows, actions });
+require('./shortcuts')({ windows, createTab, closeTab, select, actions });

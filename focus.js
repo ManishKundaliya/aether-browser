@@ -24,7 +24,7 @@ module.exports = ({ windows, actions, getSettings, writeJSON }) => {
   let end = 0, left = 0, ticker = null; // running: ticker set. paused: left > 0 without a ticker
   const pending = new WeakMap(); // webContents -> address that was stopped before loading
 
-  const sites = () => getSettings().focusSites || ['reddit.com', 'youtube.com', 'x.com'];
+  const sites = () => getSettings().focusSites || [];
   const remaining = () => (ticker ? Math.max(0, end - Date.now()) : left);
   const clock = () => {
     const s = Math.ceil(remaining() / 1000);
