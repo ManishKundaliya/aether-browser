@@ -7,44 +7,72 @@
   <style>
     * { box-sizing: border-box; margin: 0; }
     [hidden] { display: none !important; }
-    body { height: 100vh; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: #0b0e17; border-left: 1px solid #ffffff17; color: #e6e9f5; font: 13px/1.5 system-ui, sans-serif; color-scheme: dark; animation: in .2s ease-out; }
-    @keyframes in { from { opacity: 0; transform: translateX(12px); } }
-    header { display: flex; justify-content: space-between; align-items: center; font-size: 15px; }
+    body { height: 100vh; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: #0b0e17; border-left: 1px solid #ffffff17; color: #e6e9f5; font: 13px/1.5 system-ui, sans-serif; color-scheme: dark; -webkit-app-region: no-drag; }
+    ::-webkit-scrollbar { width: 10px; }
+    ::-webkit-scrollbar-thumb { background: #343949; border-radius: 10px; }
+    header { display: flex; justify-content: space-between; align-items: center; font-size: 15px; position: relative; z-index: 2; }
     button, input { font: inherit; color: inherit; background: #ffffff0a; border: 1px solid #ffffff17; border-radius: 10px; padding: 7px 10px; }
     button { cursor: pointer; }
     button:hover, input:focus { border-color: #818cf8; outline: 0; }
     button:disabled { opacity: .4; cursor: default; }
-    #quick { display: flex; flex-wrap: wrap; gap: 6px; }
-    #chat { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
-    #chat p { padding: 9px 12px; border-radius: 12px; background: #ffffff0a; white-space: pre-wrap; overflow-wrap: anywhere; }
-    #chat p.user { align-self: flex-end; background: #4f46e544; }
-    #setup { padding: 14px; border: 1px solid #818cf866; border-radius: 12px; }
+    .bar, #chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    #chips button { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-radius: 99px; background: #818cf826; padding: 3px 10px; }
+    #chat { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+    #chat > p { padding: 9px 12px; border-radius: 12px; background: #ffffff0a; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #chat > p.user { align-self: flex-end; background: #4f46e544; }
+    #setup { display: grid; gap: 8px; flex-shrink: 0; padding: 14px; border: 1px solid #818cf855; border-radius: 14px; background: #818cf812; overflow-wrap: anywhere; }
+    #setup ol { padding-left: 18px; color: #b9c0dc; }
+    #setup code { color: #c7ceff; }
     small { color: #8f97b0; }
+    #picker { max-height: 220px; overflow-y: auto; flex-shrink: 0; padding: 6px; border: 1px solid #ffffff24; border-radius: 12px; background: #121625; }
+    #picker button { display: block; width: 100%; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-color: transparent; background: none; }
+    #picker button.on { background: #818cf833; }
     form { display: flex; gap: 6px; }
-    input { flex: 1; min-width: 0; }
+    form input { flex: 1; min-width: 0; }
   </style>
 </head>
 <body>
-  <header><strong>Aether AI</strong><button id="close" aria-label="Close sidebar">×</button></header>
-  <div id="quick">
-    <button data-type="summarize">Summarize this page</button>
+  <header><strong>Aether AI</strong><button id="close" type="button" aria-label="Close sidebar">×</button></header>
+  <div class="bar">
+    <button data-type="summarize">Summarize</button>
     <button data-type="takeaways">Key takeaways</button>
-    <button data-type="explain">Explain selected text</button>
+    <button data-type="explain">Explain selection</button>
   </div>
-  <div id="setup" hidden>
-    <p id="setup-text"></p>
-    <button id="open-settings">Open aether://settings</button>
+  <div id="chat" aria-live="polite">
+    <div id="setup" hidden>
+      <strong>Set up Aether AI</strong>
+      <span>Cloud API (your own key)</span>
+      <ol>
+        <li>Open Settings and find <b>AI Sidebar</b>.</li>
+        <li>Choose OpenAI, Anthropic, Gemini or Custom.</li>
+        <li>Enter a model name and API key, then save.</li>
+      </ol>
+      <span>Local model (free, works offline)</span>
+      <ol>
+        <li>Start Ollama or LM Studio with a model downloaded.</li>
+        <li>Choose <b>Custom</b> and enter <code>http://localhost:11434/v1</code> (Ollama) or <code>http://localhost:1234/v1</code> (LM Studio).</li>
+        <li>Enter the model name, then save.</li>
+      </ol>
+      <button id="open-settings" type="button">Open AI Settings</button>
+    </div>
   </div>
-  <div id="chat" aria-live="polite"></div>
   <small id="notice"></small>
+  <div class="bar">
+    <button id="add-active">+ Active tab</button>
+    <button id="add-split" hidden>Compare split panes</button>
+  </div>
+  <div id="chips"></div>
+  <div id="picker" hidden></div>
   <form>
-    <input id="input" placeholder="Ask anything" aria-label="Message" autocomplete="off">
+    <input id="input" placeholder="Ask anything, or type @ to add tabs" aria-label="Message" autocomplete="off">
     <button>Send</button>
   </form>
   <script>
     const $ = id => document.getElementById(id);
     const history = [];
-    let busy = false;
+    const MAX = 8;
+    let busy = false, state = { tabs: [], pair: null }, chips = [];
+    let matches = [], selected = 0, allSpaces = false;
 
     function bubble(text, role) {
       const p = document.createElement('p');
@@ -54,27 +82,50 @@
       p.scrollIntoView({ block: 'nearest' });
       return p;
     }
+    function drawChips() {
+      $('chips').replaceChildren(...chips.map(chip => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = '× ' + chip.title;
+        b.title = 'Remove ' + chip.url;
+        b.onclick = () => { chips = chips.filter(c => c !== chip); drawChips(); };
+        return b;
+      }));
+    }
+    function attach(tab) {
+      if (!tab || tab.asleep || chips.some(c => c.id === tab.id)) return;
+      if (chips.length >= MAX) { $('notice').textContent = 'You can attach up to ' + MAX + ' tabs.'; return; }
+      chips.push({ id: tab.id, url: tab.url, title: tab.title });
+      drawChips();
+    }
 
     async function refresh() {
       const s = await window.ai({ type: 'status' });
+      state = s;
+      const before = chips.length;
+      chips = chips.filter(c => s.tabs.some(t => t.id === c.id && t.url.split('#')[0] === c.url.split('#')[0]));
+      drawChips();
       $('setup').hidden = s.ready;
-      $('setup-text').textContent = s.private
-        ? 'Set up the AI sidebar in the settings of a normal window first.'
-        : 'Choose a provider and model in Settings. Cloud providers also need an API key.';
       $('open-settings').hidden = s.private;
-      $('notice').textContent = (s.private ? 'Incognito: this chat isn’t saved. ' : 'Chat is cleared when you close this. ')
-        + 'Page text you ask about is sent to your AI provider.';
-      document.querySelectorAll('#quick button, form button').forEach(b => { b.disabled = busy || !s.ready; });
+      $('notice').textContent = chips.length < before ? 'A changed or closed tab was removed.'
+        : s.private && !s.ready ? 'Set this up from a normal window.'
+        : (s.private ? 'Incognito: this chat isn’t saved. ' : '') + 'Attached tabs are sent to your AI provider with each question.';
+      $('add-split').hidden = !s.pair;
+      document.querySelectorAll('[data-type], form button').forEach(b => { b.disabled = busy || !s.ready; });
       return s.ready;
     }
+    window.aiRefresh = () => { refresh(); };
 
     async function send(type, label) {
       if (busy || !(await refresh())) return;
+      if ((type === 'summarize' || type === 'takeaways') && !chips.length) attach(state.tabs.find(t => t.active));
       busy = true;
       await refresh();
-      bubble(label, 'user');
+      const names = type === 'explain' ? [] : chips.map(c => c.title);
+      bubble(label + (names.length ? '\n📎 ' + names.join(', ') : ''), 'user');
       const answer = bubble('Thinking…', 'assistant');
-      const result = await window.ai({ type, text: label, history });
+      const tabs = type === 'explain' ? [] : chips.map(({ id, url }) => ({ id, url }));
+      const result = await window.ai({ type, text: label, history, tabs });
       if (result?.error) answer.textContent = result.error;
       else if (result) {
         answer.textContent = result.reply;
@@ -84,15 +135,93 @@
       refresh();
     }
 
-    document.querySelectorAll('#quick button').forEach(b => { b.onclick = () => send(b.dataset.type, b.textContent); });
+    function mention() {
+      const input = $('input');
+      return /(^|\s)@([^@]{0,40})$/.exec(input.value.slice(0, input.selectionStart));
+    }
+    function closePicker() {
+      matches = [];
+      $('picker').hidden = true;
+    }
+    function drawPicker() {
+      const found = mention();
+      if (!found) return closePicker();
+      const query = found[2].toLowerCase();
+      matches = state.tabs.filter(t => (allSpaces || t.inSpace) && !chips.some(c => c.id === t.id)
+        && (t.title + ' ' + t.url).toLowerCase().includes(query));
+      selected = Math.min(selected, Math.max(0, matches.length - 1));
+      const rows = matches.map((tab, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = i === selected ? 'on' : '';
+        b.textContent = tab.title + (allSpaces && tab.space ? ' · ' + tab.space : '') + (tab.asleep ? ' (asleep, open it first)' : '');
+        b.disabled = tab.asleep;
+        b.onmousedown = e => { e.preventDefault(); pick(tab); };
+        return b;
+      });
+      if (!state.private) {
+        const scope = document.createElement('button');
+        scope.type = 'button';
+        scope.textContent = allSpaces ? '↩ This Space only' : '⊕ Show all Spaces';
+        scope.onmousedown = e => { e.preventDefault(); allSpaces = !allSpaces; drawPicker(); };
+        rows.push(scope);
+      }
+      $('picker').replaceChildren(...rows);
+      $('picker').hidden = false;
+      $('picker').children[selected]?.scrollIntoView({ block: 'nearest' });
+    }
+    function pick(tab) {
+      if (tab.asleep) return;
+      const input = $('input'), found = mention();
+      if (found) input.value = input.value.slice(0, found.index + found[1].length) + input.value.slice(input.selectionStart);
+      attach(tab);
+      closePicker();
+      input.focus();
+    }
+
+    $('input').oninput = async () => {
+      if (!mention()) return closePicker();
+      if ($('picker').hidden) { selected = 0; await refresh(); }
+      drawPicker();
+    };
+    $('input').onblur = closePicker;
+    $('input').onkeydown = e => {
+      if ($('picker').hidden) return;
+      if (e.key === 'Escape') closePicker();
+      if (e.key === 'Enter') { e.preventDefault(); if (matches[selected]) pick(matches[selected]); }
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && matches.length) {
+        e.preventDefault();
+        selected = (selected + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length;
+        drawPicker();
+      }
+    };
+
+    $('add-active').onclick = async () => {
+      await refresh();
+      const tab = state.tabs.find(t => t.active);
+      attach(tab);
+      if (!tab) $('notice').textContent = 'Open a web page first.';
+    };
+    $('add-split').onclick = async () => {
+      await refresh();
+      if (!state.pair) return;
+      chips = [];
+      state.pair.forEach(id => attach(state.tabs.find(t => t.id === id)));
+      drawChips();
+      if (chips.length === 2) $('input').value ||= 'Compare these two pages.';
+      else $('notice').textContent = 'Both panes need a loaded web page.';
+      $('input').focus();
+    };
+
+    document.querySelectorAll('[data-type]').forEach(b => { b.onclick = () => send(b.dataset.type, b.textContent); });
     document.querySelector('form').onsubmit = e => {
       e.preventDefault();
       const text = $('input').value.trim();
       if (!text || busy) return;
       $('input').value = '';
+      closePicker();
       send('chat', text);
     };
-    $('close').onclick = () => window.ai({ type: 'close' });
     $('open-settings').onclick = () => window.ai({ type: 'settings' });
     onfocus = refresh;
     refresh();

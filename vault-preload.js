@@ -18,6 +18,9 @@ if (location.protocol === 'file:' && location.pathname.endsWith('/library.html')
       #vault pre { padding: 14px; border-radius: 12px; background: #ffffff0a; font-size: 14px; }
       #vault .tools { display: flex; gap: 8px; margin-bottom: 24px; }
       #vault canvas { width: 18px; height: 18px; flex-shrink: 0; }
+      #vault .row.fresh { border-radius: 10px; animation: pulse 1.2s ease-out 2; }
+      @keyframes pulse { from { background: #818cf855; box-shadow: 0 0 0 2px #818cf8; } to { background: transparent; box-shadow: 0 0 0 2px transparent; } }
+      #vault-toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); padding: 10px 18px; border-radius: 99px; background: #4f46e5; }
     `));
 
     const link = make('a');
@@ -27,6 +30,15 @@ if (location.protocol === 'file:' && location.pathname.endsWith('/library.html')
     const vault = make('div');
     vault.id = 'vault';
     document.body.append(vault);
+
+    function toast(text) {
+      document.getElementById('vault-toast')?.remove();
+      const note = make('div', text);
+      note.id = 'vault-toast';
+      note.setAttribute('role', 'status');
+      document.body.append(note);
+      setTimeout(() => note.remove(), 2500);
+    }
 
     // Drawing on a canvas shows the saved icon without any network request
     function icon(data) {
@@ -75,7 +87,7 @@ if (location.protocol === 'file:' && location.pathname.endsWith('/library.html')
       const draw = () => {
         const query = search.value.toLowerCase();
         const rows = snapshots.filter(s => (s.title + ' ' + s.url).toLowerCase().includes(query)).map(s => {
-          const row = make('div', '', 'row');
+          const row = make('div', '', s.fresh ? 'row fresh' : 'row');
           const info = make('div', s.title);
           info.append(make('small', details(s)));
           const remove = button('Delete', async () => {
@@ -87,11 +99,23 @@ if (location.protocol === 'file:' && location.pathname.endsWith('/library.html')
           return row;
         });
         card.replaceChildren(...(rows.length ? rows : [make('p', query ? 'No matches' : 'No snapshots yet', 'row')]));
+        snapshots.forEach(s => { s.fresh = false; }); // don't pulse again while searching
       };
       search.oninput = draw;
       vault.replaceChildren(make('h1', 'Snapshots'), search, card);
+      const saved = snapshots.some(s => s.fresh);
       draw();
+      if (saved) {
+        scrollTo(0, 0);
+        toast('Snapshot saved');
+      }
     }
+
+    // Sent when a snapshot is saved while this tab is already open
+    ipcRenderer.on('vault-saved', () => {
+      if (location.hash === '#snapshots') render();
+      else location.hash = 'snapshots';
+    });
 
     // The library script retitles the page when it redraws, so set ours back
     new MutationObserver(() => {

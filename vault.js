@@ -1,8 +1,9 @@
 const { app, ipcMain, session, dialog } = require('electron');
 const fs = require('fs');
 const path = require('path');
-const { fileURLToPath } = require('url');
+const { fileURLToPath, pathToFileURL } = require('url');
 
+const VAULT_URL = pathToFileURL(path.join(__dirname, 'library.html')).href + '#snapshots';
 const dataFile = (...parts) => path.join(app.getPath('userData'), ...parts);
 const readJSON = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 const readIndex = () => readJSON(dataFile('snapshots.json'), []);
@@ -49,9 +50,37 @@ async function favicon(wc, url) {
   } catch { return ''; }
 }
 
-module.exports = ({ windows, actions, contents }) => {
+module.exports = ({ windows, actions, contents, createTab, select }) => {
   let saving = false;
+  let fresh = null; // which snapshot to highlight, and in which tab
   const tell = (ctx, message) => dialog.showMessageBox(ctx.win, { type: 'info', message });
+
+  function isVaultOrSettings(tab) {
+    try {
+      const url = new URL(tab.view?.webContents.getURL() || tab.url);
+      return url.protocol === 'file:' && fileURLToPath(url) === path.join(__dirname, 'library.html')
+        && (url.hash === '#settings' || url.hash.startsWith('#snapshots'));
+    } catch { return false; }
+  }
+
+  function showVault(ctx, id) {
+    const existing = ctx.tabs.find(t => t.spaceId === ctx.spaceId && isVaultOrSettings(t));
+    if (!existing) {
+      createTab(ctx, VAULT_URL);
+    } else {
+      // A sleeping tab simply loads the Vault when it wakes
+      if (!existing.view) Object.assign(existing, { url: VAULT_URL, saved: null });
+      select(ctx, existing.id);
+    }
+    const tab = ctx.tabs.find(t => t.id === ctx.activeId);
+    const wc = tab?.view?.webContents;
+    if (!wc) return;
+    fresh = { id, wcId: wc.id };
+    wc.focus();
+    if (!existing) return; // a new page reads the list as it loads
+    if (wc.isLoading()) wc.once('did-finish-load', () => wc.send('vault-saved'));
+    else wc.send('vault-saved');
+  }
 
   actions.snapshot = async ctx => {
     if (ctx.incognito) return tell(ctx, 'Snapshots are turned off in Incognito windows.');
@@ -77,13 +106,9 @@ module.exports = ({ windows, actions, contents }) => {
       const list = readIndex();
       list.filter(s => s.url === url).forEach(s => fs.rmSync(pageFile(s.id), { force: true }));
       writeIndex([entry, ...list.filter(s => s.url !== url)]);
-      ctx.win.webContents.executeJavaScript(`{
-        const b = document.getElementById('snap');
-        b.classList.add('done');
-        setTimeout(() => b.classList.remove('done'), 1500);
-      }`).catch(() => {});
+      if (!ctx.closed) showVault(ctx, entry.id);
     } catch (err) {
-      tell(ctx, 'Could not save this page: ' + err.message);
+      if (!ctx.closed) tell(ctx, 'Could not save this page: ' + err.message);
     } finally {
       saving = false;
     }
@@ -100,7 +125,11 @@ module.exports = ({ windows, actions, contents }) => {
     try { file = fileURLToPath(e.senderFrame.url); } catch { return null; }
     if (file !== path.join(__dirname, 'library.html') || e.sender.session !== session.defaultSession) return null;
     const list = readIndex();
-    if (type === 'list') return list;
+    if (type === 'list') {
+      const highlight = fresh?.wcId === e.sender.id ? fresh.id : null;
+      if (highlight) fresh = null; // highlight it only once
+      return list.map(s => ({ ...s, fresh: s.id === highlight }));
+    }
     const entry = list.find(s => s.id === id && /^\d+$/.test(id));
     if (!entry) return null;
     if (type === 'read') return { ...entry, blocks: readJSON(pageFile(id), []) };
@@ -129,8 +158,7 @@ module.exports = ({ windows, actions, contents }) => {
       const ctx = [...windows].find(c => c.win.webContents === wc);
       if (!ctx || ctx.incognito) return;
       wc.insertCSS(`#form #address { padding-right: 136px; } #form #zoom { right: 72px; }
-        #snap { position: absolute; right: 36px; top: 2px; display: grid; place-items: center; color: var(--muted); }
-        #snap.done { color: #34d399; }`);
+        #snap { position: absolute; right: 36px; top: 2px; display: grid; place-items: center; color: var(--muted); }`);
       wc.executeJavaScript(`{
         const b = document.createElement('button');
         b.id = 'snap'; b.type = 'button'; b.title = 'Save for offline reading (Ctrl+Shift+S)';

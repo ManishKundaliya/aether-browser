@@ -2,6 +2,10 @@ const { contextBridge, ipcRenderer } = require('electron');
 const page = location.protocol === 'file:' ? location.pathname.split('/').pop() : '';
 
 if (page === 'sidebar.html') {
+  // The close button works even if the panel's own script has a problem
+  window.addEventListener('click', e => {
+    if (e.target.closest?.('#close')) ipcRenderer.send('ai-close');
+  }, true);
   contextBridge.exposeInMainWorld('ai', request => ipcRenderer.invoke('ai', request));
 }
 
@@ -10,14 +14,14 @@ if (page === 'library.html') {
     let config = await ipcRenderer.invoke('ai-config');
     if (!config) return;
     const make = (tag, props) => Object.assign(document.createElement(tag), props);
-    const card = make('form', {});
+    const card = make('form', { id: 'ai-card' });
     card.style.cssText = 'display:grid;gap:10px;margin-top:24px;padding:18px 20px;border-radius:16px;border:1px solid #ffffff12;background:#ffffff08';
     const provider = make('select', {});
     for (const [value, label] of [['openai', 'OpenAI'], ['gemini', 'Gemini'], ['anthropic', 'Anthropic'], ['custom', 'Custom (OpenAI-compatible, e.g. Ollama)']]) {
       provider.add(new Option(label, value));
     }
     const model = make('input', {});
-    const endpoint = make('input', { placeholder: 'Endpoint, e.g. http://127.0.0.1:11434/v1' });
+    const endpoint = make('input', { placeholder: 'Endpoint, e.g. http://localhost:11434/v1' });
     const key = make('input', { type: 'password', autocomplete: 'off' });
     const remove = make('button', { type: 'button', textContent: 'Remove saved key' });
     const status = make('small', {});

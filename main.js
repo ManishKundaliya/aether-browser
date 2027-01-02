@@ -542,7 +542,6 @@ app.on('before-quit', flushAll);
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 require('./extras')({ windows, actions, createTab, closeTab, hibernate, canSleep, select, contents });
 require('./spaces')({ windows, actions, createTab, closeTab, hibernate, select });
-require('./vault')({ windows, actions, contents });
 require('./hud')({ windows, actions });
 require('./speed')();
 require('./palette')({ windows, actions, createTab, hibernate, select });
@@ -552,3 +551,12 @@ require('./vertical')({ windows, actions, getSettings: () => settings, writeJSON
 require('./hints')({ windows });
 require('./proxy')({ windows, actions });
 require('./shortcuts')({ windows, createTab, closeTab, select, actions });
+require('./sidebar').connect(windows);
+require('./scratchpad')({ windows, actions, createTab, getSettings: () => settings });
+require('./shelf')({
+  windows, actions, getSettings: () => settings, writeJSON,
+  getRecords: () => records,
+  setRecords: list => { records = list; writeJSON('downloads.json', records); }
+});
+require('./toolbar')({ windows, actions });
+require('./vault')({ windows, actions, contents, createTab, select });
